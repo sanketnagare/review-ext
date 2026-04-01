@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PR Review Copier</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- Header -->
+    <div class="header">
+      <span class="logo">🔍</span>
+      <span class="title">PR Review Copier</span>
+    </div>
+
+    <!-- Loading State -->
+    <div id="state-loading" class="state hidden">
+      <p class="muted">Detecting page...</p>
+    </div>
+
+    <!-- Not on GitHub PR page -->
+    <div id="state-not-pr" class="state hidden">
+      <p class="muted">Open a GitHub Pull Request to use this extension.</p>
+    </div>
+
+    <!-- On PR Description Page (/pull/123) -->
+    <div id="state-description-page" class="state hidden">
+      <div class="pr-info">
+        <span id="desc-pr-title" class="pr-title"></span>
+      </div>
+
+      <div id="desc-saved-badge" class="badge badge-success hidden">
+        ✅ Description already saved
+      </div>
+
+      <button id="btn-save-description" class="btn btn-primary">
+        💾 Save Description & Comments
+      </button>
+
+      <p id="desc-status" class="status-msg hidden"></p>
+
+      <p class="hint">After saving, go to the <strong>Files changed</strong> tab and copy the full review prompt.</p>
+    </div>
+
+    <!-- On Files Changed Page (/pull/123/files) -->
+    <div id="state-files-page" class="state hidden">
+
+      <div id="files-desc-status" class="badge hidden"></div>
+
+      <div class="files-summary hidden" id="files-summary">
+        <span id="files-count"></span>
+        <span id="files-collapsed-warning" class="warning hidden"></span>
+      </div>
+
+      <button id="btn-copy-prompt" class="btn btn-primary" disabled>
+        📋 Copy Full Review Prompt
+      </button>
+
+      <p id="files-status" class="status-msg hidden"></p>
+
+      <div id="copy-success" class="badge badge-success hidden">
+        ✅ Copied to clipboard!
+      </div>
+    </div>
+
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
