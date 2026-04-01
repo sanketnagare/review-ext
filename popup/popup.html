@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>PR Review Copier</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
+
 <body>
   <div id="app">
 
@@ -13,6 +15,7 @@
     <div class="header">
       <span class="logo">🔍</span>
       <span class="title">PR Review Copier</span>
+      <button id="btn-show-saved" class="btn-icon" title="Show saved PRs">📂</button>
     </div>
 
     <!-- Loading State -->
@@ -65,7 +68,16 @@
       </div>
     </div>
 
+    <!-- Saved PRs List -->
+    <div id="state-saved-prs" class="state hidden">
+      <button id="btn-back" class="btn btn-secondary">← Back</button>
+      <div id="saved-prs-list" class="saved-prs-list">
+        <p class="muted">Loading...</p>
+      </div>
+    </div>
+
   </div>
   <script src="popup.js"></script>
 </body>
+
 </html>

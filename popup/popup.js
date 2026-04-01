@@ -19,6 +19,25 @@
         return result[key] || null;
     }
 
+    async function clearPRData(prUrl) {
+        const key = STORAGE_KEY_PREFIX + prUrl;
+        await chrome.storage.local.remove(key);
+    }
+
+    async function getAllSavedPRs() {
+        const all = await chrome.storage.local.get(null);
+        const prs = [];
+        for (const [key, value] of Object.entries(all)) {
+            if (key.startsWith(STORAGE_KEY_PREFIX)) {
+                const prUrl = key.replace(STORAGE_KEY_PREFIX, '');
+                prs.push({ prUrl, ...value });
+            }
+        }
+        // Sort by savedAt descending (newest first)
+        prs.sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0));
+        return prs;
+    }
+
     function getBasePRUrl(fullUrl) {
         try {
             const url = new URL(fullUrl);
@@ -138,20 +157,44 @@
         lines.push('Based on the PR description, discussion, and code changes above, provide:');
         lines.push('');
         lines.push('1. 📋 SUMMARY       - What does this PR do in plain English?');
-        lines.push('2. 🐛 BUGS          - Any logical errors, broken edge cases, or incorrect assumptions?');
+        lines.push('2. � CRITICAL BUGS - Focus intensely on edge cases, logical flaws, or critical bugs that could occur.');
         lines.push('3. 🔒 SECURITY      - Any vulnerabilities, injection risks, or unsafe patterns?');
         lines.push('4. ⚡ PERFORMANCE   - Any inefficiencies, N+1 queries, or unnecessary computations?');
         lines.push('5. 🧹 CODE QUALITY  - Naming clarity, DRY violations, readability, missing comments?');
-        lines.push('6. ✅ MISSING TESTS - Are there untested edge cases or missing test coverage?');
-        lines.push('7. 🏁 VERDICT       - Approve / Request Changes / Needs Discussion');
+        lines.push('6. 🏁 VERDICT       - Approve / Request Changes / Needs Discussion');
         lines.push('');
         lines.push('Be specific. Reference exact file names and code snippets when giving feedback.');
+        lines.push('════════════════════════════════════════════════════════');
+        lines.push('');
+        lines.push('════════════════════════════════════════════════════════');
+        lines.push('                  TEAM GUIDELINES                       ');
+        lines.push('════════════════════════════════════════════════════════');
+        lines.push('Please rigorously evaluate the PR against these specific team patterns and rules:');
+        lines.push('');
+        lines.push('1. Code Patterns:');
+        lines.push('   - Move things to constants, do not hardcode values, and use modular code.');
+        lines.push('   - Do you really need the for loop? (Prefer modern syntax where possible).');
+        lines.push('   - Is the code written with modern syntax?');
+        lines.push('   - Are the variable names understandable by themselves?');
+        lines.push('');
+        lines.push('2. Architecture & Logic:');
+        lines.push('   - Think how to make the code generic.');
+        lines.push('   - Check if there are packages available to do the task at hand.');
+        lines.push('   - Think about better ways to write the logic. Evaluate all options and suggest the most optimal logic.');
+        lines.push('');
+        lines.push('3. Branch Naming Standard:');
+        lines.push('   - Verify that the branch name strictly follows one of these formats:');
+        lines.push('     * feature/<jira-id>');
+        lines.push('     * refactor/<jira-id>');
+        lines.push('     * chore/<jira-id>');
         lines.push('════════════════════════════════════════════════════════');
 
         return lines.join('\n');
     }
 
     // ── UI Helpers ────────────────────────────────────────────────────────────
+
+    let previousStateId = null; // Track which state to go back to
 
     function showState(stateId) {
         document.querySelectorAll('.state').forEach(el => el.classList.add('hidden'));
@@ -195,16 +238,13 @@
             : 'content/description-page.js';
 
         try {
-            // Try a quick ping to see if content script is already loaded
             await chrome.tabs.sendMessage(tab.id, { action: 'PING' });
         } catch {
-            // Content script not loaded — inject it programmatically
             console.log('PR Review Copier: Content script not found, injecting...');
             await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
                 files: [scriptFile]
             });
-            // Small delay to let script initialize
             await new Promise(resolve => setTimeout(resolve, 200));
         }
     }
@@ -215,7 +255,6 @@
             const response = await chrome.tabs.sendMessage(tab.id, message);
             return response;
         } catch {
-            // Content script likely not loaded — inject and retry
             await ensureContentScript(tab, pageType);
             const response = await chrome.tabs.sendMessage(tab.id, message);
             return response;
@@ -230,6 +269,7 @@
         const tab = await getCurrentTab();
         if (!tab || !tab.url) {
             showState('state-not-pr');
+            previousStateId = 'state-not-pr';
             return;
         }
 
@@ -238,18 +278,24 @@
 
         if (pageType === 'not-pr' || !basePRUrl) {
             showState('state-not-pr');
+            previousStateId = 'state-not-pr';
             return;
         }
 
         if (pageType === 'description') {
             showState('state-description-page');
+            previousStateId = 'state-description-page';
             await initDescriptionPage(tab, basePRUrl, pageType);
         }
 
         if (pageType === 'files') {
             showState('state-files-page');
+            previousStateId = 'state-files-page';
             await initFilesPage(tab, basePRUrl, pageType);
         }
+
+        // Set up Saved PRs button
+        initSavedPRs();
     }
 
     // ── Description Page ──────────────────────────────────────────────────────
@@ -268,18 +314,22 @@
             btn.textContent = 'Saving...';
 
             try {
-                // Ask content script to scrape the page (with auto-injection fallback)
                 const response = await sendMessageWithRetry(tab, pageType, { action: 'SCRAPE_DESCRIPTION' });
 
                 if (response && response.success) {
                     await savePRData(basePRUrl, response.data);
                     document.getElementById('desc-pr-title').textContent = response.data.title;
-                    document.getElementById('desc-saved-badge').classList.remove('hidden');
+
+                    // Update the saved badge
+                    const badge = document.getElementById('desc-saved-badge');
+                    badge.textContent = `✅ Saved: PR #${response.data.prNumber}`;
+                    badge.classList.remove('hidden');
 
                     const status = document.getElementById('desc-status');
                     status.textContent = `✅ Saved! ${response.data.comments.length} comment(s) captured.`;
                     status.classList.remove('hidden');
-                    btn.textContent = '✅ Saved!';
+                    btn.textContent = '💾 Re-save Description & Comments';
+                    btn.disabled = false;
                 } else {
                     throw new Error('Scrape failed');
                 }
@@ -301,15 +351,16 @@
         const copyBtn = document.getElementById('btn-copy-prompt');
         const summaryEl = document.getElementById('files-summary');
 
-        // Check if description was saved
         const savedDesc = await loadPRData(basePRUrl);
 
         if (savedDesc) {
             descStatusEl.textContent = `✅ Description saved for PR #${savedDesc.prNumber}`;
             descStatusEl.classList.add('badge-success');
+            descStatusEl.classList.remove('badge-warning');
         } else {
-            descStatusEl.textContent = '⚠️ No description saved — go to PR main page first';
+            descStatusEl.innerHTML = '⚠️ <strong>Mismatched / Missing PR:</strong> Go to <em>this</em> PR\'s Conversation tab to save its description first.';
             descStatusEl.classList.add('badge-warning');
+            descStatusEl.classList.remove('badge-success');
         }
         descStatusEl.classList.remove('hidden');
 
@@ -327,7 +378,10 @@
                     warn.classList.remove('hidden');
                 }
 
-                copyBtn.disabled = false;
+                // ONLY enable if we have the description for THIS PR
+                if (savedDesc) {
+                    copyBtn.disabled = false;
+                }
             }
         } catch (err) {
             console.error('PR Review Copier: Summary failed', err);
@@ -341,7 +395,6 @@
             copyBtn.textContent = 'Copying...';
 
             try {
-                // Get full diff data from content script (with auto-injection fallback)
                 const filesResponse = await sendMessageWithRetry(tab, pageType, { action: 'SCRAPE_FILES' });
 
                 if (!filesResponse || !filesResponse.success) throw new Error('File scrape failed');
@@ -349,13 +402,11 @@
                 const savedDescData = await loadPRData(basePRUrl);
                 const prompt = buildReviewPrompt(savedDescData, filesResponse.data);
 
-                // Copy to clipboard directly from popup
                 await copyToClipboard(prompt);
 
                 document.getElementById('copy-success').classList.remove('hidden');
                 copyBtn.textContent = '✅ Copied!';
 
-                // Reset after 3 seconds
                 setTimeout(() => {
                     document.getElementById('copy-success').classList.add('hidden');
                     copyBtn.textContent = '📋 Copy Full Review Prompt';
@@ -371,7 +422,102 @@
         });
     }
 
+    // ── Saved PRs List ──────────────────────────────────────────────────────
+
+    function initSavedPRs() {
+        const showBtn = document.getElementById('btn-show-saved');
+        const backBtn = document.getElementById('btn-back');
+
+        showBtn.addEventListener('click', async () => {
+            previousStateId = document.querySelector('.state:not(.hidden)')?.id || 'state-not-pr';
+            showState('state-saved-prs');
+            await renderSavedPRs();
+        });
+
+        backBtn.addEventListener('click', () => {
+            showState(previousStateId || 'state-not-pr');
+        });
+    }
+
+    async function renderSavedPRs() {
+        const listEl = document.getElementById('saved-prs-list');
+        const prs = await getAllSavedPRs();
+
+        if (prs.length === 0) {
+            listEl.innerHTML = '<p class="saved-prs-empty">No saved PRs yet. Go to a PR page and save the description.</p>';
+            return;
+        }
+
+        listEl.innerHTML = '';
+
+        prs.forEach(pr => {
+            const item = document.createElement('div');
+            item.className = 'saved-pr-item';
+
+            const number = document.createElement('span');
+            number.className = 'saved-pr-number';
+            number.textContent = `#${pr.prNumber || '?'}`;
+
+            const details = document.createElement('div');
+            details.className = 'saved-pr-details';
+
+            const title = document.createElement('a');
+            title.className = 'saved-pr-title';
+            title.textContent = pr.title || '(Untitled)';
+            title.href = '#';
+            title.title = 'Open PR in new tab';
+            title.addEventListener('click', (e) => {
+                e.preventDefault();
+                chrome.tabs.create({ url: pr.url || pr.prUrl });
+            });
+
+            const repo = document.createElement('div');
+            repo.className = 'saved-pr-repo';
+            repo.textContent = pr.repo || '';
+
+            details.appendChild(title);
+            details.appendChild(repo);
+
+            const actions = document.createElement('div');
+            actions.className = 'saved-pr-actions';
+
+            const copyBtn = document.createElement('button');
+            copyBtn.className = 'saved-pr-action-btn copy-btn';
+            copyBtn.textContent = '📋';
+            copyBtn.title = 'Copy PR Description Only';
+            copyBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+
+                // Build prompt using ONLY description data, passing null for file data
+                const prompt = buildReviewPrompt(pr, null);
+                await copyToClipboard(prompt);
+
+                const originalText = copyBtn.textContent;
+                copyBtn.textContent = '✅';
+                setTimeout(() => { copyBtn.textContent = originalText; }, 2000);
+            });
+
+            const deleteBtn = document.createElement('button');
+            deleteBtn.className = 'saved-pr-action-btn delete-btn';
+            deleteBtn.textContent = '✕';
+            deleteBtn.title = 'Remove saved PR';
+            deleteBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                await clearPRData(pr.prUrl);
+                await renderSavedPRs(); // Re-render the list
+            });
+
+            actions.appendChild(copyBtn);
+            actions.appendChild(deleteBtn);
+
+            item.appendChild(number);
+            item.appendChild(details);
+            item.appendChild(actions);
+
+            listEl.appendChild(item);
+        });
+    }
+
     // ── Init ──────────────────────────────────────────────────────────────────
     init();
 })();
-
